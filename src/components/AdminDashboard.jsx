@@ -1,89 +1,181 @@
 import React, { useEffect, useRef, useState } from "react";
 import LearnerPicker from "./LearnerPicker";
+import FeeRecords from "./FeeRecords";
+import FeeCategoryManager, { defaultFeeCategories } from "./FeeCategoryManager";
+import GradeFeeProgress from "./GradeFeeProgress";
+import AcademicCalendarEditor from "./AcademicCalendarEditor";
+import "./FeeEntry.css";
 import {
   getReports,
   downloadReport,
   getFees,
+  getFeeCategories,
   getAcademicCalendar,
   saveFee,
+  applyGradeTermFee,
   downloadFeeStatement,
-  downloadLearnerReport,
   recordFeePayment,
   getFeePayments,
 } from "../api";
 
-const AdminDashboard = ({ token, role }) => {   // accept role as prop
+const AdminDashboard = ({ token, role, initialFeeId, initialLearner, initialAcademicYear, initialTerm }) => {
   const [dashboard, setDashboard] = useState(null);
   const [feeRecords, setFeeRecords] = useState([]);
+  const [categories, setCategories] = useState(defaultFeeCategories);
+  const [categoriesAvailable, setCategoriesAvailable] = useState(false);
+  const [reportRevision, setReportRevision] = useState(0);
+  const [feesAvailable, setFeesAvailable] = useState(false);
   const [academicYear, setAcademicYear] = useState(new Date().getFullYear());
   const [term, setTerm] = useState(getCurrentTerm());
   const [calendar, setCalendar] = useState(null);
+  const [calendarEditing, setCalendarEditing] = useState(false);
   const [showAllPeriods, setShowAllPeriods] = useState(false);
   const [feeForm, setFeeForm] = useState(emptyFeeForm(new Date().getFullYear(), getCurrentTerm()));
   const [paymentForms, setPaymentForms] = useState({});
   const [paymentsByFee, setPaymentsByFee] = useState({});
   const [paymentMessages, setPaymentMessages] = useState({});
+  const [paymentErrors, setPaymentErrors] = useState({});
+  const [reload, setReload] = useState(0);
+  const [reportsLoading, setReportsLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [feeMessage, setFeeMessage] = useState("");
+  const [feeError, setFeeError] = useState("");
   const [savingFee, setSavingFee] = useState(false);
   const feePending = useRef(false);
+  const [learnerTotalsOpen, setLearnerTotalsOpen] = useState(false);
   const paymentsPending = useRef(new Set());
   const [savingPayments, setSavingPayments] = useState({});
   const [selectedLearner, setSelectedLearner] = useState(null);
   const [reportOffset, setReportOffset] = useState(0);
+  const initialFeeApplied = useRef(false);
+
+  const editFeeRecord = (fee) => {
+    setSelectedLearner({ id: fee.learner_id, name: fee.learner_name, class_name: fee.grade });
+    setFeeForm({ learner_id: fee.learner_id, grade: fee.grade, academic_year: fee.academic_year, term: fee.term,
+      ...feeChargeFields(fee) });
+    setAcademicYear(fee.academic_year); setTerm(fee.term); setFeeError(""); setFeeMessage("");
+    document.getElementById("finance")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+
+  useEffect(() => {
+    if (!initialFeeId || loading || initialFeeApplied.current) return;
+    const fee = feeRecords.find((item) => item.id === initialFeeId);
+    if (fee) { initialFeeApplied.current = true; editFeeRecord(fee); }
+  }, [initialFeeId, loading, feeRecords]);
+
+  useEffect(() => {
+    if (!initialLearner || loading || initialFeeId || initialFeeApplied.current) return;
+    initialFeeApplied.current = true;
+    const year = initialAcademicYear || academicYear;
+    const selectedTerm = initialTerm || term;
+    const existing = feeRecords.find((fee) => fee.learner_id === initialLearner.id && fee.grade === initialLearner.class_name && fee.academic_year === year && fee.term === selectedTerm);
+    if (existing) editFeeRecord(existing);
+    else {
+      setSelectedLearner(initialLearner);
+      setAcademicYear(year); setTerm(selectedTerm);
+      setFeeForm({ ...emptyFeeForm(year, selectedTerm), learner_id: initialLearner.id, grade: initialLearner.class_name });
+    }
+  }, [initialLearner, initialAcademicYear, initialTerm, initialFeeId, loading, feeRecords, academicYear, term]);
 
   useEffect(() => {
     const loadAdminData = async () => {
-      const [calendarResult, feesResult] = await Promise.allSettled([
+      setLoading(true);
+      const [calendarResult, feesResult, categoryResult] = await Promise.allSettled([
         getAcademicCalendar(token),
         getFees(token),
+        getFeeCategories(token),
       ]);
       if (calendarResult.status === "fulfilled") {
         setCalendar(calendarResult.value);
-        setAcademicYear(calendarResult.value.academic_year);
-        setTerm(calendarResult.value.current_term);
+        if (reload === 0) setAcademicYear(calendarResult.value.academic_year);
+        if (reload === 0) setTerm(calendarResult.value.current_term);
         setFeeForm((current) => ({
           ...current,
           academic_year: calendarResult.value.academic_year,
           term: calendarResult.value.current_term,
         }));
       } else setError(calendarResult.reason.message || "Failed to load academic calendar.");
+      setFeesAvailable(feesResult.status === "fulfilled");
       if (feesResult.status === "fulfilled") setFeeRecords(feesResult.value);
       else setError((current) => current || feesResult.reason.message || "Failed to load fee records.");
+      setCategoriesAvailable(categoryResult.status === "fulfilled");
+      if (categoryResult.status === "fulfilled") setCategories(categoryResult.value);
+      else setError((current) => current || "Could not load fee categories. Retry the dashboard before editing charges.");
       setLoading(false);
     };
     loadAdminData();
-  }, [token]);
+  }, [token, reload]);
 
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
+    setReportsLoading(true);
     getReports(token, academicYear, term, reportOffset)
-      .then((data) => { if (!cancelled) setDashboard(data); })
-      .catch((err) => { if (!cancelled) setError(err.message || "Failed to load dashboard."); });
+      .then((data) => { if (!cancelled) { setDashboard(data); setReportsLoading(false); } })
+      .catch((err) => { if (!cancelled) { setDashboard(null); setReportsLoading(false); setError(err.message || "Failed to load dashboard."); } });
     return () => { cancelled = true; };
-  }, [token, academicYear, term, reportOffset]);
+  }, [token, academicYear, term, reportOffset, reload, reportRevision]);
 
   const handleFeeChange = (event) => {
     const { name, value } = event.target;
     setFeeForm((current) => ({ ...current, [name]: value }));
   };
 
+  const selectFeeLearner = (learner) => {
+    setSelectedLearner(learner);
+    setFeeMessage("");
+    setFeeError("");
+    const existing = feeRecords.find((fee) => fee.learner_id === learner?.id &&
+      fee.grade === learner?.class_name && fee.academic_year === academicYear && fee.term === term);
+    setFeeForm({
+      ...emptyFeeForm(academicYear, term),
+      ...feeChargeFields(existing),
+      learner_id: learner?.id || "", grade: learner?.class_name || "",
+    });
+  };
+
+  const updateCategory = (category) => {
+    setCategories((current) => current.some(({ code }) => code === category.code)
+      ? current.map((item) => item.code === category.code ? category : item) : [...current, category]);
+    if (category.active) return;
+    setFeeForm((current) => {
+      const saved = feeRecords.find((fee) => fee.learner_id === current.learner_id && fee.grade === current.grade &&
+        fee.academic_year === academicYear && fee.term === term);
+      const field = feeCategories.find(([label]) => label.toLowerCase() === category.code)?.[1];
+      if (field) return { ...current, [field]: saved?.[field] ?? 0 };
+      const custom = { ...current.custom_charges };
+      if (saved?.custom_charges?.[category.code] !== undefined) custom[category.code] = saved.custom_charges[category.code];
+      else delete custom[category.code];
+      return { ...current, custom_charges: custom };
+    });
+  };
+
   const handleTermChange = (event) => {
     const nextTerm = Number(event.target.value);
+    const nextYear = nextTerm === 0 ? 0 : (academicYear || calendar?.academic_year || new Date().getFullYear());
     setTerm(nextTerm);
     setReportOffset(0);
     if (nextTerm === 0) setAcademicYear(0);
     else if (academicYear === 0) setAcademicYear(calendar?.academic_year || new Date().getFullYear());
-    setFeeForm((current) => ({ ...current, term: nextTerm, academic_year: nextTerm === 0 ? 0 : (academicYear || new Date().getFullYear()) }));
+    changeFeePeriod(nextYear, nextTerm);
   };
 
   const handleYearChange = (event) => {
     const nextYear = Number(event.target.value);
     setAcademicYear(nextYear);
     setReportOffset(0);
-    setFeeForm((current) => ({ ...current, academic_year: nextYear }));
+    changeFeePeriod(nextYear, term);
+  };
+
+  const changeFeePeriod = (nextYear, nextTerm) => {
+    setFeeMessage("");
+    setFeeForm((current) => {
+      const existing = feeRecords.find((fee) => fee.learner_id === current.learner_id &&
+        fee.grade === current.grade && fee.academic_year === nextYear && fee.term === nextTerm);
+      return { ...current, academic_year: nextYear, term: nextTerm,
+        ...feeChargeFields(existing) };
+    });
   };
 
   const handleFeeSubmit = async (event) => {
@@ -91,16 +183,23 @@ const AdminDashboard = ({ token, role }) => {   // accept role as prop
     if (feePending.current) return;
     setError("");
     setFeeMessage("");
+    setFeeError("");
     const payload = Object.fromEntries(
-      Object.entries(feeForm).map(([key, value]) => [
+      Object.entries(feeForm).filter(([key]) => key !== "custom_charges").map(([key, value]) => [
         key,
         ["learner_id", "grade"].includes(key) ? value.trim() : Number(value || 0),
       ])
     );
+    const custom = Object.fromEntries(Object.entries(feeForm.custom_charges ?? {}).map(([code, value]) => [code, Number(value || 0)]));
+    if (Object.keys(custom).length) payload.custom_charges = custom;
     payload.academic_year = academicYear;
     payload.term = term;
     if (!payload.learner_id || !payload.grade) {
-      setError("Select a learner and enter the class.");
+      setFeeError("Select a learner and enter the class.");
+      return;
+    }
+    if ([...feeCategories.map(([, field]) => payload[field]), ...Object.values(custom)].some((amount) => !Number.isFinite(amount) || amount < 0)) {
+      setFeeError("Enter a valid amount of zero or more for each fee category.");
       return;
     }
     feePending.current = true;
@@ -125,7 +224,31 @@ const AdminDashboard = ({ token, role }) => {   // accept role as prop
         setError(`Fee record saved, but summary refresh failed: ${refreshError.message}`);
       }
     } catch (err) {
-      setError(err.message || "Could not save fee record.");
+      setFeeError(err.message || "Could not save fee record.");
+    } finally {
+      feePending.current = false;
+      setSavingFee(false);
+    }
+  };
+
+  const saveGradeTotal = async (grade, cents) => {
+    if (feePending.current || paymentsPending.current.size) throw new Error("Wait for the current fee update to finish.");
+    feePending.current = true;
+    setSavingFee(true);
+    try {
+      const saved = await applyGradeTermFee({ grade, academic_year: academicYear, term, total_cents: cents }, token);
+      setFeeRecords((current) => {
+        const records = new Map(current.map((record) => [record.id, record]));
+        for (const record of saved) records.set(record.id, record);
+        return [...records.values()];
+      });
+      setFeeForm((current) => {
+        const match = saved.find((record) => record.learner_id === current.learner_id && record.grade === current.grade &&
+          record.academic_year === current.academic_year && record.term === current.term);
+        return match ? { ...current, school_required: match.school_required } : current;
+      });
+      setReportRevision((revision) => revision + 1);
+      return saved.length;
     } finally {
       feePending.current = false;
       setSavingFee(false);
@@ -139,14 +262,20 @@ const AdminDashboard = ({ token, role }) => {   // accept role as prop
     }));
   };
 
-  const submitPayment = async (fee) => {
+  const submitPayment = async (fee, category) => {
     if (paymentsPending.current.has(fee.id)) return;
-    const form = { ...emptyPaymentForm(), ...(paymentForms[fee.id] || {}) };
-    setError("");
-    if (!Number.isFinite(Number(form.amount)) || Number(form.amount) <= 0 || !form.payment_date) {
-      setError("Enter a valid payment amount and date.");
+    if (feePending.current) {
+      setPaymentErrors((current) => ({ ...current, [fee.id]: "Wait for the fee update to finish, then try again." }));
       return;
     }
+    const form = { ...emptyPaymentForm(), ...(paymentForms[fee.id] || {}) };
+    if (category) form.category = category;
+    setError("");
+    if (!Number.isFinite(Number(form.amount)) || Number(form.amount) <= 0 || !form.payment_date) {
+      setPaymentErrors((current) => ({ ...current, [fee.id]: "Enter a valid payment amount and date." }));
+      return;
+    }
+    setPaymentErrors((current) => ({ ...current, [fee.id]: "" }));
     paymentsPending.current.add(fee.id);
     setSavingPayments((current) => ({ ...current, [fee.id]: true }));
     setPaymentMessages((current) => ({ ...current, [fee.id]: "" }));
@@ -163,7 +292,7 @@ const AdminDashboard = ({ token, role }) => {   // accept role as prop
       const refreshFailure = results.find((result) => result.status === "rejected");
       if (refreshFailure) setError(`Payment recorded, but the display could not refresh: ${refreshFailure.reason.message}`);
     } catch (err) {
-      setError(err.message || "Could not record payment.");
+      setPaymentErrors((current) => ({ ...current, [fee.id]: err.message || "Could not record payment." }));
     } finally {
       paymentsPending.current.delete(fee.id);
       setSavingPayments((current) => ({ ...current, [fee.id]: false }));
@@ -180,82 +309,88 @@ const AdminDashboard = ({ token, role }) => {   // accept role as prop
     }
   };
 
-  const visibleFeeRecords = showAllPeriods
-    ? feeRecords
-    : feeRecords.filter((fee) => fee.academic_year === academicYear && fee.term === term);
+  const periodFees = feeRecords.filter((fee) => fee.academic_year === academicYear && fee.term === term);
+  const visibleFeeRecords = showAllPeriods ? feeRecords : periodFees;
+  const payingLearners = new Set();
+  let paidCents = 0;
+  let balanceCents = 0;
+  for (const fee of periodFees) {
+    if (fee.total_paid > 0) payingLearners.add(fee.learner_id);
+    paidCents += Math.round(fee.total_paid * 100);
+    balanceCents += Math.round(fee.total_balance * 100);
+  }
+  const feeTotal = [...feeCategories.map(([, field]) => feeForm[field]), ...Object.values(feeForm.custom_charges ?? {})]
+    .reduce((total, amount) => total + Math.round((Number(amount) || 0) * 100), 0) / 100;
+  const chargeInputs = categories.map((category) => {
+    const field = feeCategories.find(([label]) => label.toLowerCase() === category.code)?.[1];
+    return { ...category, field, amount: field ? feeForm[field] : feeForm.custom_charges?.[category.code] };
+  }).filter(({ active, amount }) => active || Number(amount) > 0);
+  const editingFee = feeRecords.some((fee) => fee.learner_id === feeForm.learner_id &&
+    fee.grade === feeForm.grade && fee.academic_year === academicYear && fee.term === term);
 
-  if (loading) return <p>Loading dashboard...</p>;
+  if (loading) return <p role="status">Loading dashboard...</p>;
 
   return (
     <main className="page-shell finance-dashboard">
       <h1>Finance and Reports</h1>
-      {!dashboard && <p>No report data is available yet.</p>}
+      <div className="grade-students__tabs" aria-label="Browse grade fees">
+        {["7", "8", "9"].map((grade) => <a key={grade} href={`/admin/finance/grade-${grade}`}>Grade {grade} fees</a>)}
+      </div>
+      {reportsLoading && <p role="status">Loading reports…</p>}
+      {dashboard?.total === 0 && <p>No report records for this period.</p>}
+      {!reportsLoading && !dashboard && <p>No report data is available yet.</p>}
 
-      <section>
+      <section id="reporting-period" style={{ scrollMarginTop: "84px" }}>
         <h2>Academic calendar and reporting period</h2>
-        <table border="1" cellPadding="6">
-          <thead><tr><th>Term</th><th>Months</th><th>School weeks</th><th>Holiday after term</th></tr></thead>
-          <tbody>{(calendar?.terms || []).map((item) => (
-            <tr key={item.term}><td>Term {item.term}</td><td>{item.months}</td><td>{item.instruction_weeks}</td><td>{item.holiday_after_weeks} weeks ({item.holiday_after})</td></tr>
-          ))}</tbody>
-        </table>
-        <label>Academic year <input type="number" min="2000" max="2200" value={academicYear} disabled={term === 0} onChange={handleYearChange} /></label>{" "}
-        <label>Term <select value={term} onChange={handleTermChange}>
-          <option value={1}>Term 1 — January to April (14 weeks)</option>
-          <option value={2}>Term 2 — May to August (13 weeks)</option>
-          <option value={3}>Term 3 — September to November (10 weeks)</option>
+        <label>Academic year <input type="number" min="2000" max="2200" value={academicYear} disabled={term === 0 || calendarEditing} onChange={handleYearChange} /></label>{" "}
+        <label>Term <select value={term} disabled={calendarEditing} onChange={handleTermChange}>
+          {[1, 2, 3].map((number) => { const info = calendar?.terms.find((item) => item.term === number); return <option key={number} value={number}>Term {number}{info ? ` — ${info.months} (${info.instruction_weeks} weeks)` : ""}</option>; })}
           <option value={0}>Legacy / unassigned</option>
         </select></label>{" "}
         <label><input type="checkbox" checked={showAllPeriods} onChange={(event) => setShowAllPeriods(event.target.checked)} /> Show all saved terms</label>
+        {academicYear >= 2000 && academicYear <= 2200 && <AcademicCalendarEditor token={token} year={academicYear} onCalendarChange={setCalendar} onEditingChange={setCalendarEditing} />}
       </section>
 
-      {/* School Summary */}
       <section id="reports">
-        <h2>School Summary</h2>
-        <table border="1" cellPadding="8">
-          <tbody>
-            <tr><td>Total Learners</td><td>{dashboard?.school_summary?.total_learners ?? 0}</td></tr>
-            <tr><td>Total Required</td><td>{dashboard?.school_summary?.total_required ?? 0}</td></tr>
-            <tr><td>Total Paid</td><td>{dashboard?.school_summary?.total_paid ?? 0}</td></tr>
-            <tr><td>Total Balance</td><td>{dashboard?.school_summary?.total_balance ?? 0}</td></tr>
-            <tr><td>Average School Score</td><td>{dashboard?.school_summary?.average_school_score ?? "—"}</td></tr>
-          </tbody>
-        </table>
+        <h2>School Fees Summary</h2>
+        <p>{term === 0 ? "Legacy / unassigned" : `${academicYear} · Term ${term}`}</p>
+        {feesAvailable ? <dl className="school-fees-summary">
+          <div><dt>Total number of learners paid</dt><dd>{payingLearners.size}</dd><small>Includes partial payments.</small></div>
+          <div><dt>Total fees needed per learner</dt><dd><a href="#learner-fee-totals" onClick={() => setLearnerTotalsOpen(true)}>View learner totals</a></dd></div>
+          <div><dt>Total fees paid</dt><dd>{formatFeeCents(paidCents)}</dd></div>
+          <div><dt>Total balance</dt><dd>{formatFeeCents(balanceCents)}</dd></div>
+        </dl> : <p>Fee totals are unavailable. Retry the dashboard to load fee records.</p>}
+        {role === "admin" && term > 0 && academicYear >= 2000 && academicYear <= 2200 && <div className="school-grade-fees" key={`${academicYear}-${term}`}>
+          <h3>Set fees by grade</h3>
+          <p>Enter one total per learner for {academicYear}, Term {term}. Applying it updates existing grade records and creates records for enrolled learners without fees for this term. The School charge adjusts to reach the total.</p>
+          <div className="school-fees-summary">
+            {["7", "8", "9"].map((grade) => {
+              const totals = new Set(periodFees.filter((fee) => fee.grade.trim().toLowerCase().replace(/^grade\s*/, "") === grade)
+                .map((fee) => Math.round(fee.total_required * 100)));
+              return <GradeFeeInput key={grade} grade={grade} totals={totals} disabled={savingFee || Object.values(savingPayments).some(Boolean)} onSave={saveGradeTotal} />;
+            })}
+          </div>
+        </div>}
+        {feesAvailable && <details open={learnerTotalsOpen} onToggle={(event) => setLearnerTotalsOpen(event.currentTarget.open)} id="learner-fee-totals" className="school-fee-totals">
+          <summary>Learner fee breakdown</summary>
+          {learnerTotalsOpen && (periodFees.length === 0 ? <p>No learner fees have been set for this period.</p> : <div className="school-fee-table"><table aria-label="Learner term fees">
+            <thead><tr><th scope="col">Learner</th><th scope="col">Grade</th><th scope="col">Fees needed for this term (KES)</th><th scope="col">Paid</th><th scope="col">Balance</th></tr></thead>
+            <tbody>{periodFees.map((fee) => <tr key={fee.id}>
+              <th scope="row">{fee.learner_name} <small>· ID {fee.learner_id.slice(-8)}</small></th><td>{fee.grade}</td>
+              <td>{formatFeeCents(Math.round(fee.total_required * 100))}</td>
+              <td>{formatFeeCents(Math.round(fee.total_paid * 100))}</td><td>{formatFeeCents(Math.round(fee.total_balance * 100))}</td>
+            </tr>)}</tbody>
+          </table></div>)}
+        </details>}
+        {role === "admin" && <a className="school-fees-action" href="#finance">Set learner fees for this term</a>}
       </section>
 
-      {/* Grade Summaries */}
-      <section>
-        <h2>Grade Summaries</h2>
-        <table border="1" cellPadding="8">
-          <thead>
-            <tr>
-              <th>Grade</th>
-              <th>Learners</th>
-              <th>Required</th>
-              <th>Paid</th>
-              <th>Balance</th>
-              <th>Avg Score</th>
-            </tr>
-          </thead>
-          <tbody>
-            {Object.entries(dashboard?.grade_summaries || {}).map(([grade, summary]) => (
-              <tr key={grade}>
-                <td>{grade}</td>
-                <td>{summary.num_learners}</td>
-                <td>{summary.total_required}</td>
-                <td>{summary.total_paid}</td>
-                <td>{summary.total_balance}</td>
-                <td>{summary.average_class_score}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <GradeFeeProgress fees={periodFees} available={feesAvailable} period={term === 0 ? "Legacy / unassigned" : `${academicYear} · Term ${term}`} />
 
       {/* Export Buttons - only for admins */}
       {role === "admin" && (
         <div style={{ marginTop: "20px" }}>
-          <h3>Export Reports</h3>
+          <h3>Export fee summaries</h3>
           <button onClick={() => downloadReport("csv", token, academicYear, term).catch((err) => setError(err.message))}>Download CSV</button>
           <button onClick={() => downloadReport("pdf", token, academicYear, term).catch((err) => setError(err.message))} style={{ marginLeft: "10px" }}>
             Download PDF
@@ -266,136 +401,140 @@ const AdminDashboard = ({ token, role }) => {   // accept role as prop
       {/* Learners by Grade */}
       <section id="learner-records">
         <h2>Learners</h2>
-        <p>{dashboard?.total ?? 0} report records. School and class summaries include all records in the selected period.</p>
+        <p>{dashboard?.total ?? 0} fee records for the selected period.</p>
         <button type="button" disabled={reportOffset === 0} onClick={() => setReportOffset(Math.max(0, reportOffset - 50))}>Previous reports</button>{" "}
         <button type="button" disabled={reportOffset + 50 >= (dashboard?.total ?? 0)} onClick={() => setReportOffset(reportOffset + 50)}>Next reports</button>
         {Object.entries(dashboard?.grades || {}).map(([grade, learners]) => (
           <div key={grade} style={{ marginBottom: "30px" }}>
             <h3>{grade}</h3>
-            <table border="1" cellPadding="8">
+            <div className="school-fee-table"><table aria-label={`Grade ${grade} learner fees`}>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Math</th>
-                  <th>English</th>
-                  <th>Kiswahili</th>
-                  <th>Total Marks</th>
-                  <th>Average</th>
-                  <th>Status</th>
-                  <th>Rank</th>
-                  <th>Total Required</th>
-                  <th>Total Paid</th>
-                  <th>Balance</th>
-                  <th>Report</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Total Required</th>
+                  <th scope="col">Total Paid</th>
+                  <th scope="col">Balance</th>
+                  <th scope="col">Fee Statement</th>
                 </tr>
               </thead>
               <tbody>
                 {learners.map(l => (
-                  <tr key={l.learner_id}>
+                  <tr key={l.fees.id}>
                     <td>{l.learner_name}</td>
-                    <td>{l.marks?.mathematics ?? "—"}</td>
-                    <td>{l.marks?.english ?? "—"}</td>
-                    <td>{l.marks?.kiswahili ?? "—"}</td>
-                    <td>{l.marks?.total ?? "—"}</td>
-                    <td>{l.marks?.average ?? "—"}</td>
-                    <td>{l.marks?.status ?? "—"}</td>
-                    <td>{l.marks?.rank ?? "—"}</td>
-                    <td>{l.fees.total_required}</td>
-                    <td>{l.fees.total_paid}</td>
-                    <td>{l.fees.total_balance}</td>
-                    <td><button type="button" onClick={() => downloadLearnerReport(l.learner_id, l.learner_name, token, academicYear, term, l.grade).catch((err) => setError(err.message))}>PDF</button></td>
+                    <td>{formatFeeCents(Math.round(l.fees.total_required * 100))}</td>
+                    <td>{formatFeeCents(Math.round(l.fees.total_paid * 100))}</td>
+                    <td>{formatFeeCents(Math.round(l.fees.total_balance * 100))}</td>
+                    <td><button type="button" onClick={() => downloadFeeStatement(l.fees.id, l.learner_name, token).catch((err) => setError(err.message))}>Statement PDF</button></td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         ))}
       </section>
 
-      <section id="finance" style={{ marginTop: "32px", scrollMarginTop: "20px" }}>
-        <h2>Enter or update learner fees</h2>
-        <p>Charges are stored for the selected academic year and term. Record each payment separately below.</p>
-        <form onSubmit={handleFeeSubmit}>
-          <fieldset disabled={savingFee}>
-          <LearnerPicker token={token} value={selectedLearner} onChange={(learner) => {
-            setSelectedLearner(learner);
-            setFeeForm((current) => ({ ...current, learner_id: learner?.id || "", grade: learner?.class_name || "" }));
-          }} />
-          <label>Grade <input name="grade" value={feeForm.grade} onChange={handleFeeChange} required /></label>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "8px", margin: "12px 0" }}>
-            {feeCategories.map(([label, requiredField]) => (
-              <fieldset key={requiredField}>
-                <legend>{label}</legend>
-                <label>Required <input type="number" min="0" step="0.01" name={requiredField} value={feeForm[requiredField]} onChange={handleFeeChange} /></label>
-              </fieldset>
-            ))}
-          </div>
-          <button type="submit">{savingFee ? "Saving fee record…" : "Save fee record"}</button>{" "}
-          <button type="button" onClick={() => { setFeeForm(emptyFeeForm(academicYear, term)); setSelectedLearner(null); }}>Clear</button>
-          </fieldset>
-        </form>
-        {feeMessage && <p role="status">{feeMessage}</p>}
-        <h3>Fee records</h3>
-        <table border="1" cellPadding="8">
-          <thead><tr><th>Learner</th><th>Grade</th><th>Year</th><th>Term</th><th>Required</th><th>Paid</th><th>Balance</th><th>Record a payment</th><th>Statement and history</th><th>Charges</th></tr></thead>
-          <tbody>{visibleFeeRecords.map((fee) => {
-            const paymentForm = { ...emptyPaymentForm(), ...(paymentForms[fee.id] || {}) };
-            return <tr key={fee.id}>
-              <td>{fee.learner_name}</td><td>{fee.grade}</td><td>{fee.academic_year || "—"}</td><td>{fee.term === 0 ? "Legacy" : `Term ${fee.term}`}</td>
-              <td>{fee.total_required}</td><td>{fee.total_paid}</td><td>{fee.total_balance}</td>
-              <td>
-                <fieldset disabled={savingPayments[fee.id]} aria-label={`Payment for ${fee.learner_name}`}>
-                <select aria-label="Payment category" value={paymentForm.category} onChange={(event) => handlePaymentChange(fee.id, "category", event.target.value)}>
-                  {feeCategories.map(([label, field]) => <option key={field} value={field.replace("_required", "")}>{label}</option>)}
-                </select>{" "}
-                <input aria-label="Payment amount" type="number" min="0.01" step="0.01" placeholder="Amount" value={paymentForm.amount} onChange={(event) => handlePaymentChange(fee.id, "amount", event.target.value)} />{" "}
-                <input aria-label="Payment date" type="date" value={paymentForm.payment_date} onChange={(event) => handlePaymentChange(fee.id, "payment_date", event.target.value)} />
-                <input aria-label="Payment reference" placeholder="Receipt/reference" value={paymentForm.reference} onChange={(event) => handlePaymentChange(fee.id, "reference", event.target.value)} />
-                <input aria-label="Payment note" placeholder="Note (optional)" value={paymentForm.note} onChange={(event) => handlePaymentChange(fee.id, "note", event.target.value)} />{" "}
-                <button type="button" disabled={savingPayments[fee.id] || !paymentForm.amount || Number(paymentForm.amount) <= 0 || !paymentForm.payment_date} onClick={() => submitPayment(fee)}>{savingPayments[fee.id] ? "Recording payment…" : "Record payment"}</button>
-                </fieldset>
-                {paymentMessages[fee.id] && <small role="status">{paymentMessages[fee.id]}</small>}
-              </td>
-              <td>
-                <button type="button" onClick={() => downloadFeeStatement(fee.id, fee.learner_name, token).catch((err) => setError(err.message))}>PDF</button>
-                <details onToggle={(event) => { if (event.currentTarget.open) loadPayments(fee.id); }}>
-                  <summary>Payment history</summary>
-                  {paymentsByFee[fee.id] ? (
-                    <><ul>{paymentsByFee[fee.id].items.map((payment) => (
-                      <li key={payment.id}>{payment.payment_date || "Date unavailable"} — {payment.category}: KES {payment.amount.toFixed(2)}{payment.reference ? ` (${payment.reference})` : ""}{payment.is_opening_balance ? " — migrated opening balance" : ""}</li>
-                    ))}</ul>
-                    <button type="button" disabled={paymentsByFee[fee.id].offset === 0} onClick={() => loadPayments(fee.id, Math.max(0, paymentsByFee[fee.id].offset - 50))}>Previous payments</button>{" "}
-                    <button type="button" disabled={paymentsByFee[fee.id].offset + paymentsByFee[fee.id].limit >= paymentsByFee[fee.id].total} onClick={() => loadPayments(fee.id, paymentsByFee[fee.id].offset + 50)}>Next payments</button></>
-                  ) : <p>Loading payment history…</p>}
-                </details>
-              </td>
-              <td>
-                <button type="button" onClick={() => {
-                  setSelectedLearner({ id: fee.learner_id, name: fee.learner_name, class_name: fee.grade });
-                  setFeeForm({
-                  learner_id: fee.learner_id,
-                  grade: fee.grade,
-                  academic_year: fee.academic_year,
-                  term: fee.term,
-                  pta_required: fee.pta_required,
-                  remedials_required: fee.remedials_required,
-                  welfare_required: fee.welfare_required,
-                  lunch_required: fee.lunch_required,
-                  school_required: fee.school_required,
-                  });
-                  setAcademicYear(fee.academic_year);
-                  setTerm(fee.term);
-                }}>Edit</button>
-              </td>
-            </tr>;
-          })}</tbody>
-        </table>
+      <section id="finance" style={{ marginTop: "32px", scrollMarginTop: "84px" }}>
+        <div className="fee-entry">
+          <header className="fee-entry__header">
+            <div><p className="fee-entry__eyebrow">SCHOOL FINANCE</p>
+              <h2>Enter learner fees</h2>
+              <p>Select a learner, enter their charges, then save.</p>
+            </div>
+            <a className="fee-entry__period" href="#reporting-period" title="Change academic year or term">{term === 0 ? "Legacy / unassigned" : `${academicYear} · Term ${term}`} <span>Change period ↗</span></a>
+          </header>
+          {role === "admin" && categoriesAvailable && <FeeCategoryManager token={token} categories={categories} disabled={savingFee}
+            onChange={updateCategory} />}
+          <form onSubmit={handleFeeSubmit} aria-label="Learner fees">
+            <fieldset className="fee-entry__fields" disabled={savingFee || !categoriesAvailable}>
+              <div className="fee-entry__layout">
+                <div className="fee-entry__learner">
+                  <h3><span className="fee-entry__step">1</span> Choose a learner</h3>
+                  <LearnerPicker token={token} value={selectedLearner} onChange={selectFeeLearner} allowCreate={false} />
+                  <p className="fee-entry__hint">Register new learners on the <a href="/admin/students">Students page</a>, then select them here.</p>
+                  <label className="fee-entry__grade">Grade <input name="grade" value={feeForm.grade} onChange={handleFeeChange} required placeholder="Filled from learner record" maxLength={50} /></label>
+                  <p className="fee-entry__hint">{editingFee ? "Saved charges loaded. You can update them below; recorded payments stay unchanged." : "The learner’s grade fills automatically. Adjust it only if needed for this term."}</p>
+                </div>
+                <div className="fee-entry__charges">
+                  <h3><span className="fee-entry__step">2</span> Enter fee amounts</h3>
+                  <p className="fee-entry__hint">Amounts in KES. Leave 0 for categories that do not apply.</p>
+                  <div className="fee-entry__amounts">
+                    {chargeInputs.map(({ code, label, field, active, amount }) => (
+                      <fieldset className="fee-entry__amount" key={code}>
+                        <legend>{label}{!active ? " (removed)" : ""}</legend>
+                        <label><span className="fee-entry__sr-only">Required</span><span className="fee-entry__currency" aria-hidden="true">KES</span>
+                          <input aria-label="Required" type="number" inputMode="decimal" min="0" step="0.01" name={field} value={amount ?? 0}
+                            onChange={field ? handleFeeChange : (event) => {
+                              const value = event.target.value;
+                              setFeeForm((current) => ({ ...current, custom_charges: { ...current.custom_charges, [code]: value } }));
+                            }} onFocus={(event) => event.target.select()} />
+                        </label>
+                      </fieldset>
+                    ))}
+                  </div>
+                  <div className="fee-entry__total"><span>Total charges<small>{term === 0 ? "Unassigned period" : `${academicYear} · Term ${term}`}</small></span><output aria-label="Total charges">KES {feeTotal.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</output></div>
+                </div>
+              </div>
+              <footer className="fee-entry__footer">
+                <p>Charges set what is owed.<br /><span>Record money received under Fee records below.</span></p>
+                <div className="fee-entry__actions">
+                  <button className="fee-entry__clear" type="button" onClick={() => { setFeeForm(emptyFeeForm(academicYear, term)); setSelectedLearner(null); setFeeMessage(""); setFeeError(""); }}>Clear</button>
+                  <button className="fee-entry__save" type="submit" disabled={!feeForm.learner_id || !feeForm.grade.trim()}>{savingFee ? "Saving fee record…" : "Save fee record"}</button>
+                </div>
+              </footer>
+            </fieldset>
+          </form>
+          {feeError && <p className="fee-entry__error" role="alert">{feeError}</p>}
+          {feeMessage && <p className="fee-entry__success" role="status">{feeMessage}</p>}
+        </div>
+        <FeeRecords records={visibleFeeRecords} categories={categories} paymentForms={paymentForms} emptyPaymentForm={emptyPaymentForm}
+          savingPayments={savingPayments} paymentMessages={paymentMessages} paymentErrors={paymentErrors}
+          paymentsByFee={paymentsByFee} onPaymentChange={handlePaymentChange} onPay={submitPayment} onHistory={loadPayments}
+          onStatement={(fee) => downloadFeeStatement(fee.id, fee.learner_name, token).catch((err) => setError(err.message))}
+          onEdit={editFeeRecord} />
       </section>
 
-      {error && <p role="alert" style={{ color: "red" }}>{error}</p>}
+      {error && <><p role="alert" style={{ color: "red" }}>{error}</p><button type="button" onClick={() => { setError(""); setReload(n => n + 1); }}>Retry dashboard</button></>}
     </main>
   );
 };
+
+function GradeFeeInput({ grade, totals, disabled, onSave }) {
+  const [draft, setDraft] = useState(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  async function submit(event) {
+    event.preventDefault();
+    if (disabled) return;
+    setMessage("");
+    setError("");
+    const cents = Math.round(Number(amount) * 100);
+    if (!amount.trim() || !Number.isSafeInteger(cents) || cents < 0 || cents > 999_999_999_999) {
+      setError("Enter a valid fee amount of zero or more.");
+      return;
+    }
+    try {
+      const count = await onSave(grade, cents);
+      setDraft(null);
+      setMessage(count ? `Applied to ${count} ${count === 1 ? "learner" : "learners"}.` : "No learners to update for this grade and term.");
+    } catch (err) {
+      setError(err.message || "Could not save the term fee.");
+    }
+  }
+  const amount = draft ?? (totals.size === 1 ? ([...totals][0] / 100).toFixed(2) : "");
+  return <form className="school-fee-inline school-grade-fee" onSubmit={submit}>
+    <h4>Grade {grade}</h4>
+    <label>Term fee per learner (KES)<input aria-label={`Grade ${grade} term fee per learner`} type="number" inputMode="decimal" min="0" max="9999999999.99" step="0.01" required
+      value={amount} disabled={disabled} onChange={(event) => { setDraft(event.target.value); setMessage(""); setError(""); }} /></label>
+    {totals.size > 1 && <small>Existing fees vary.</small>}
+    <button type="submit" disabled={disabled || !amount}>Apply to Grade {grade}</button>
+    {message && <small role="status">{message}</small>}
+    {error && <small role="alert">{error}</small>}
+  </form>;
+}
+
+function formatFeeCents(cents) {
+  return `KES ${(cents / 100).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 const feeCategories = [
   ["PTA", "pta_required"],
@@ -404,6 +543,10 @@ const feeCategories = [
   ["Lunch", "lunch_required"],
   ["School", "school_required"],
 ];
+
+function feeChargeFields(fee) {
+  return { ...Object.fromEntries(feeCategories.map(([, field]) => [field, fee?.[field] ?? 0])), custom_charges: fee?.custom_charges ?? {} };
+}
 
 function getCurrentTerm() {
   const month = new Date().getMonth() + 1;

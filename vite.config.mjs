@@ -13,6 +13,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.{js,jsx}"],
     globals: true,
+    maxWorkers: 2,
     environment: "jsdom",
     setupFiles: "./src/setupTests.js",
     css: true,

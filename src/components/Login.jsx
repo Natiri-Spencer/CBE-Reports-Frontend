@@ -1,11 +1,13 @@
 // src/Login.jsx
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 import { login } from "../api";
 
 
 function Login({ setToken, setRole }) {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -13,6 +15,8 @@ function Login({ setToken, setRole }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (pending.current) return;
+    pending.current = true; setBusy(true);
     setError(""); // clear previous error
 
     try {
@@ -20,11 +24,13 @@ function Login({ setToken, setRole }) {
       const res = await login(username, password);
 
       const token = res.access_token;
-      localStorage.setItem("token", token);
+
 
       // Decode JWT to extract role
       const decoded = jwtDecode(token);
       const role = decoded?.role;
+      if (!["teacher", "admin"].includes(role) || !Number.isFinite(decoded.exp) || decoded.exp * 1000 <= Date.now()) throw new Error("Invalid or expired login response.");
+      localStorage.setItem("token", token);
 
       // Update App state
       setToken(token);
@@ -47,7 +53,7 @@ function Login({ setToken, setRole }) {
         err.response?.data?.msg ||
         "❌ Invalid username or password";
       setError(msg);
-    }
+    } finally { pending.current = false; setBusy(false); }
   }
 
   return (
@@ -55,8 +61,10 @@ function Login({ setToken, setRole }) {
       <h2>Login</h2>
       <form onSubmit={handleSubmit}>
         <div>
-          <label>Username</label>
+          <label htmlFor="login-username">Username</label>
           <input
+            id="login-username"
+            disabled={busy}
             type="text"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -65,8 +73,10 @@ function Login({ setToken, setRole }) {
           />
         </div>
         <div>
-          <label>Password</label>
+          <label htmlFor="login-password">Password</label>
           <input
+            id="login-password"
+            disabled={busy}
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -74,10 +84,10 @@ function Login({ setToken, setRole }) {
             required
           />
         </div>
-        <button type="submit">Login</button>
+        <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Login"}</button>
       </form>
 
-      {error && <p style={{ color: "red" }}>{error}</p>}
+      {error && <p role="alert" style={{ color: "red" }}>{error}</p>}
 
       <p>
         Don’t have an account? <Link to="/signup">Sign up here</Link>

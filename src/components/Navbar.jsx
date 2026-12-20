@@ -1,11 +1,13 @@
 // src/components/Navbar.jsx
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import "./GradeStudents.css";
 
 export default function Navbar({ role, onLogout }) {
   const navigate = useNavigate();
 
   const [logoutError, setLogoutError] = useState("");
+  const [studentsOpen, setStudentsOpen] = useState(false);
   async function handleLogout() {
     try {
       await onLogout?.();
@@ -28,8 +30,11 @@ export default function Navbar({ role, onLogout }) {
         {role === "admin" ? (
           <>
             <Link to="/admin" style={{ color: "#fff", marginRight: "15px" }}>Home</Link>
-            <Link to="/admin/finance#learner-records" style={{ color: "#fff", marginRight: "15px" }}>Students</Link>
-            <Link to="/admin#academic-status" style={{ color: "#fff", marginRight: "15px" }}>Academics</Link>
+            <div className="students-nav" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setStudentsOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") { setStudentsOpen(false); event.currentTarget.querySelector("button")?.focus(); } }}>
+              <button type="button" className="students-nav__trigger" aria-expanded={studentsOpen} aria-controls="student-grade-options" onClick={() => setStudentsOpen((open) => !open)}>Students <span aria-hidden="true">⌄</span></button>
+              {studentsOpen && <div id="student-grade-options" className="students-nav__options">{["7", "8", "9"].map((grade) => <Link key={grade} to={`/admin/students/grade-${grade}`} onClick={() => setStudentsOpen(false)}>Grade {grade}</Link>)}</div>}
+            </div>
+            <Link to="/admin/academics" style={{ color: "#fff", marginRight: "15px" }}>Academics</Link>
             <Link to="/admin/finance#finance" style={{ color: "#fff", marginRight: "15px" }}>Finance</Link>
             <Link to="/about" style={{ color: "#fff", marginRight: "15px" }}>More</Link>
           </>

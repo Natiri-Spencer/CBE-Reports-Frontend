@@ -25,3 +25,42 @@ jobs:
       - run: npx cap sync android
       - run: ./gradlew assembleDebug
         working-directory: android
+
+  browser-workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: student_reports_frontend
+      - uses: actions/checkout@v4
+        with:
+          repository: Natiri-Spencer/CBE-Reports
+          path: student_reports_backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: student_reports_frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: student_reports_backend/requirements-dev.txt
+      - run: python -m venv .venv
+        working-directory: student_reports_backend
+      - run: .venv/bin/python -m pip install -r requirements-dev.txt
+        working-directory: student_reports_backend
+      - run: npm ci
+        working-directory: student_reports_frontend
+      - run: npx playwright install --with-deps --no-shell chromium
+        working-directory: student_reports_frontend
+      - run: npm run test:e2e
+        working-directory: student_reports_frontend
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-failures
+          path: |
+            student_reports_frontend/playwright-report/
+            student_reports_frontend/test-results/
+          retention-days: 7

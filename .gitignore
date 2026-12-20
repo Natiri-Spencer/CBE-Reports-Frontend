@@ -27,3 +27,8 @@ build/
 .env
 .vscode/
 
+
+/test-results/
+/playwright-report/
+/blob-report/
+/.local/

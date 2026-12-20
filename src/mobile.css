@@ -158,3 +158,19 @@ input[type="checkbox"] {
     margin: 4px 4px 4px 0 !important;
   }
 }
+
+/* Long learner options must not enlarge a mobile form's grid track. */
+.marks-form form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.marks-form form > *,
+.marks-form fieldset,
+.marks-form .form-field {
+  min-width: 0;
+}
+
+.marks-form select {
+  width: 100%;
+  min-width: 0;
+}

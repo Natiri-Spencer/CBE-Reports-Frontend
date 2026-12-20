@@ -38,7 +38,7 @@ export default function MarksForm({ token, onResults }) {
     }
 
     const invalidScore = Object.entries(subjects).find(
-      ([, value]) => value === "" || !Number.isFinite(Number(value))
+      ([, value]) => String(value).trim() === "" || !Number.isFinite(Number(value))
     );
     if (invalidScore) {
       setError("Enter a score for every subject before submitting.");
@@ -50,6 +50,11 @@ export default function MarksForm({ token, onResults }) {
     );
     if (Object.values(scores).some((score) => score < 0 || score > 100)) {
       setError("Scores must be between 0 and 100.");
+      return;
+    }
+
+    if (!Number.isInteger(Number(academicYear)) || Number(academicYear) < 2000 || Number(academicYear) > 2200 || ![1, 2, 3].includes(Number(term))) {
+      setError("Enter a valid academic year and term.");
       return;
     }
 
@@ -71,6 +76,12 @@ export default function MarksForm({ token, onResults }) {
     try {
       const data = await submitMarks(payload.students, token);
 
+      const saved = data.results?.[0];
+      if (data.results?.length !== 1 || saved.learner_id !== learner.id || saved.class_name !== className.trim()
+          || saved.academic_year !== Number(academicYear) || saved.term !== Number(term)
+          || Object.keys(subjects).some(key => !Number.isFinite(saved[key]))) {
+        throw new Error("Save response was incomplete. Reload saved marks before retrying; your marks may already be saved.");
+      }
       if (onResults) {
         onResults(data.results || []);
       }

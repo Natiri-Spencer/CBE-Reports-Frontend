@@ -4,6 +4,8 @@ import MarksForm from "./MarksForm";
 import { downloadMarks, getMarks } from "../api";
 
 export default function TeacherDashboard({ token, onLogout }) {
+  const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
   const [history, setHistory] = useState([]);
   const [loadError, setLoadError] = useState("");
   const [academicYear, setAcademicYear] = useState(new Date().getFullYear());
@@ -14,11 +16,12 @@ export default function TeacherDashboard({ token, onLogout }) {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     getMarks(token, academicYear, term, className, offset)
-      .then((page) => { if (!cancelled) { setHistory(page.items); setTotal(page.total); setLoadError(""); } })
-      .catch((err) => setLoadError(err.message || "Could not load saved marks."));
+      .then((page) => { if (!cancelled) { setHistory(page.items); setTotal(page.total); setLoadError(""); setLoading(false); } })
+      .catch((err) => { if (!cancelled) { setLoadError(err.message || "Could not load saved marks."); setLoading(false); } });
     return () => { cancelled = true; };
-  }, [token, academicYear, term, className, offset]);
+  }, [token, academicYear, term, className, offset, reload]);
 
   const fields = [
     "name", "class_name", "academic_year", "term", "mathematics", "pretechnical", "cre", "agriculture", "integrated_science",
@@ -78,6 +81,8 @@ export default function TeacherDashboard({ token, onLogout }) {
       <p>Welcome! You can enter marks for multiple students below.</p>
 
       <MarksForm token={token} onResults={handleResults} />
+      {loading && <p role="status">Loading saved marks…</p>}
+      {!loading && !loadError && history.length === 0 && <p>No saved marks for this period.</p>}
       <section aria-label="Saved marks period">
         <label>View academic year <input type="number" min="2000" max="2200" disabled={term === 0} value={academicYear} onChange={(event) => { setAcademicYear(Number(event.target.value)); setOffset(0); }} /></label>
         <label>View term <select value={term} onChange={(event) => { const next = Number(event.target.value); setTerm(next); setAcademicYear(next === 0 ? 0 : new Date().getFullYear()); setOffset(0); }}>
@@ -120,7 +125,7 @@ export default function TeacherDashboard({ token, onLogout }) {
       <div style={{ marginTop: "20px" }}>
         <LogoutButton onLogout={onLogout} />
       </div>
-      {loadError && <p role="alert" style={{ color: "red" }}>{loadError}</p>}
+      {loadError && <><p role="alert" style={{ color: "red" }}>{loadError}</p><button onClick={() => setReload(n => n + 1)}>Retry saved marks</button></>}
     </main>
   );
 }

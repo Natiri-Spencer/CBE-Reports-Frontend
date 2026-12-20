@@ -8,6 +8,7 @@ const money = (amount) => new Intl.NumberFormat("en-KE", {
 }).format(amount || 0);
 
 export default function AdminHome({ token }) {
+  const [reload, setReload] = useState(0);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
 
@@ -17,9 +18,11 @@ export default function AdminHome({ token }) {
       .then((result) => { if (active) setData(result); })
       .catch((err) => { if (active) setError(err.message || "Could not load the school overview."); });
     return () => { active = false; };
-  }, [token]);
+  }, [token, reload]);
 
-  if (!data) return <section className="admin-home"><p>{error || "Loading school overview..."}</p></section>;
+  if (!data) return <section className="admin-home">{error
+    ? <><p role="alert">{error}</p><button onClick={() => { setError(""); setReload(n => n + 1); }}>Retry overview</button></>
+    : <p role="status">Loading school overview...</p>}</section>;
 
   const period = data.academic_period;
   const progress = data.counts.students
@@ -44,17 +47,17 @@ export default function AdminHome({ token }) {
       {error && <p className="admin-home__notice" role="alert">Some overview data could not be loaded: {error}</p>}
 
       <section className="admin-home__metrics" aria-label="School counts">
-        <article className="admin-home__metric"><span>Students</span><strong>{data.counts.students}</strong><small>Unique names in marks or fees</small></article>
+        <article className="admin-home__metric"><span>Students</span><strong>{data.counts.students}</strong><small>Registered learners</small></article>
         <article className="admin-home__metric"><span>Teachers</span><strong>{data.counts.teachers}</strong><small>Teacher accounts</small></article>
         <article className="admin-home__metric"><span>Marks recorded</span><strong>{data.academic_status.mark_records}</strong><small>Saved academic records</small></article>
         <article className="admin-home__metric"><span>Average score</span><strong>{data.academic_status.average_score ?? "—"}{data.academic_status.average_score !== null ? "%" : ""}</strong><small>Across recorded marks</small></article>
       </section>
 
       <nav className="admin-home__shortcuts" aria-label="Admin shortcuts">
-        <a className="admin-home__shortcut" href="/admin/finance#learner-records"><span className="admin-home__shortcut-icon">01</span><span><strong>Students</strong><small>Directory coming next</small></span><b>→</b></a>
-        <a className="admin-home__shortcut" href="#academic-status"><span className="admin-home__shortcut-icon">02</span><span><strong>Academics</strong><small>Setup coming next</small></span><b>→</b></a>
+        <a className="admin-home__shortcut" href="/admin/students"><span className="admin-home__shortcut-icon">01</span><span><strong>Students</strong><small>Register Grade 7, 8 and 9 learners</small></span><b>→</b></a>
+        <a className="admin-home__shortcut" href="/admin/academics"><span className="admin-home__shortcut-icon">02</span><span><strong>Academics</strong><small>View teachers’ saved subject marks</small></span><b>→</b></a>
         <a className="admin-home__shortcut" href="/admin/finance#finance"><span className="admin-home__shortcut-icon">03</span><span><strong>Finance</strong><small>Fee records and payments</small></span><b>→</b></a>
-        <a className="admin-home__shortcut" href="/admin/finance#reports"><span className="admin-home__shortcut-icon">04</span><span><strong>Reports</strong><small>Academic summaries</small></span><b>→</b></a>
+        <a className="admin-home__shortcut" href="/admin/finance#reports"><span className="admin-home__shortcut-icon">04</span><span><strong>Fee summaries</strong><small>Collections and balances</small></span><b>→</b></a>
       </nav>
 
       <div className="admin-home__columns">

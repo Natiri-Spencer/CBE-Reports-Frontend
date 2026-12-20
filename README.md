@@ -62,6 +62,14 @@ SQLite transactions.
 The application has one entry point, `src/App.jsx`. Teacher and administrator
 routes require both an access token and the matching role.
 
+## Administrator pages
+
+- **Students** (`/admin/students/grade-7`, also Grades 8 and 9) registers learners in the selected grade and provides a searchable learner list. It contains no fee or marks controls.
+- **Academics** (`/admin/academics`) displays the same subject marks saved by teachers. Filter by grade, year, term and subject. Results are read-only, paginated on the server and refreshable. Zero is a real score; missing scores display a dash.
+- **Finance** (`/admin/finance`) sets charges, manages categories, records payments and downloads fee statements and finance summaries. Grade-specific fee views are at `/admin/finance/grade-7`, also Grades 8 and 9. Register new learners through Students before selecting them in Finance.
+
+Academics uses the optional `grade` filter on `GET /marks`. Deploy the accompanying backend update before this frontend so grade filtering is supported.
+
 ## Related repository
 
 - Backend: https://github.com/Natiri-Spencer/CBE-Reports
@@ -96,3 +104,5 @@ The client renews fifteen-minute access tokens using rotating refresh credential
 Backend CORS currently allows local web origins on port 3000 and the Android webview origin `https://localhost`. Add the exact deployed web origin to backend configuration before external deployment.
 
 Start a fresh backend synthetic fixture process for each `npm run test:integration` run; the integration suite deliberately saves marks, fees, payments and account requests into that disposable database. It never uses real school data.
+
+Component and Playwright coverage, fixture isolation, mobile emulation and CI instructions are in [TESTING.md](TESTING.md).

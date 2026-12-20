@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LearnerPicker from "./LearnerPicker";
 import { getLearners, createLearner } from "../api";
 
@@ -16,4 +16,19 @@ test("namesakes remain distinct and learner pagination requests the next page", 
   expect(select).toHaveBeenCalledWith(second);
   fireEvent.click(screen.getByRole("button", { name: "Next learners" }));
   await waitFor(() => expect(getLearners).toHaveBeenLastCalledWith("test-token", { offset: 50, limit: 50, search: "" }));
+});
+
+beforeEach(()=>vi.resetAllMocks());
+test("learner lookup shows loading, empty results and a recoverable failure",async()=>{
+ let reject;getLearners.mockReturnValueOnce(new Promise((_,fail)=>{reject=fail;})).mockResolvedValueOnce({items:[],total:0,limit:50,offset:0});
+ render(<LearnerPicker token="token" value={null} onChange={vi.fn()}/>);
+ expect(screen.getByRole("status")).toHaveTextContent("Loading learners");expect(screen.getByLabelText(/^Learner$/)).toBeDisabled();
+ await act(async()=>reject(new Error("Lookup unavailable")));expect(await screen.findByRole("alert")).toHaveTextContent("Lookup unavailable");
+ fireEvent.click(screen.getByRole("button",{name:"Retry learners"}));expect(await screen.findByText("No learners match this search.")).toBeInTheDocument();expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+test("a stale search response cannot replace the latest learner results",async()=>{
+ let finish;getLearners.mockResolvedValueOnce({items:[],total:0,limit:50,offset:0}).mockReturnValueOnce(new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce({items:[{id:"new",name:"Latest result",class_name:"7"}],total:1,offset:0,limit:50});
+ render(<LearnerPicker token="token" value={null} onChange={vi.fn()}/>);await screen.findByText("No learners match this search.");
+ fireEvent.change(screen.getByLabelText("Search learners"),{target:{value:"old"}});fireEvent.change(screen.getByLabelText("Search learners"),{target:{value:"new"}});
+ await screen.findByRole("option",{name:/Latest result/});await act(async()=>finish({items:[{id:"old",name:"Stale result",class_name:"7"}],total:1,limit:50,offset:0}));expect(screen.queryByRole("option",{name:/Stale result/})).not.toBeInTheDocument();
 });

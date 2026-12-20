@@ -6,15 +6,20 @@ export const BASE_URL = API_URL;
 export const signup = (username, password, role = "teacher") => request("signup", { body: { username, password, role } });
 export const login = (username, password) => request("login", { body: { username, password } }).then(rememberSession);
 export const logout = endSession;
-export const getAcademicCalendar = (token) => request("get_academic_calendar", { token });
+export const getAcademicCalendar = (token, academic_year) => request("get_academic_calendar", { token, query: { academic_year } });
+export const saveAcademicCalendar = (academic_year, record, token) => mutate("save_academic_calendar", record, token, { academic_year });
 export const getAdminDashboard = (token) => request("get_admin_dashboard", { token });
 export const getLearners = (token, query = {}) => request("list_learners", { token, query });
 export const createLearner = (record, token) => mutate("create_learner", record, token);
-export const getMarks = (token, academic_year, term, class_name, offset = 0, limit = 50) =>
-  request("list_marks", { token, query: { academic_year, term, class_name, offset, limit } });
+export const getMarks = (token, academic_year, term, class_name, offset = 0, limit = 50, grade) =>
+  request("list_marks", { token, query: { academic_year, term, class_name, offset, limit, grade } });
 export const submitMarks = (students, token) => mutate("submit_marks", { students }, token);
-export const getFees = (token, academic_year, term) => request("list_fees", { token, query: { academic_year, term } });
+export const getFees = (token, academic_year, term, grade) => request("list_fees", { token, query: { academic_year, term, grade } });
 export const saveFee = (record, token) => mutate("save_fee", record, token);
+export const applyGradeTermFee = (record, token) => mutate("apply_grade_term_fee", record, token);
+export const getFeeCategories = (token) => request("list_fee_categories", { token });
+export const addFeeCategory = (label, token) => mutate("add_fee_category", { label }, token);
+export const setFeeCategoryStatus = (code, active, token) => mutate("set_fee_category_status", { active }, token, { code });
 export const recordFeePayment = (fee_id, payment, token) => mutate("record_payment", payment, token, { fee_id });
 export const getFeePayments = (fee_id, token, offset = 0, limit = 50) =>
   request("list_payments", { token, path: { fee_id }, query: { offset, limit } });
